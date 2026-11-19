@@ -58,7 +58,11 @@ ALLOWED_DIRS = {
     "shaderpacks", "patchouli_books", "texturepacks", "journeymap", "xaero",
     "openloader", "customnpcs", "schematics", "global_packs", "fancymenu",
 }
-ZIP_VERSION_RE = re.compile(r"^Wibs?DemonSlayer[-_](\d+(?:\.\d+){1,3})(?:[-_](?:manual|manuel))?\.zip$", re.I)
+ZIP_VERSION_RE = re.compile(
+    r"^Wibs?DemonSlayer(?:[-_](?:manual|manuel))?[-_](\d+(?:\.\d+){1,3})"
+    r"(?:[-_](?:manual|manuel))?\.zip$",
+    re.I,
+)
 Progress = Callable[[str, int], None]
 
 
@@ -242,34 +246,46 @@ def download_launcher_asset(release: LauncherRelease) -> Path:
         raise
 
 
-class DownloadLinks(HTMLParser):
+class DownloadModsZipLinks(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.urls: list[str] = []
+        self.urls: list[str | None] = []
+        self._anchor_href: str | None = None
+        self._anchor_text: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag != "a":
+        if tag == "a" and self._anchor_text is None:
+            self._anchor_href = dict(attrs).get("href")
+            self._anchor_text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._anchor_text is not None:
+            self._anchor_text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag != "a" or self._anchor_text is None:
             return
-        href = dict(attrs).get("href")
-        if href:
-            self.urls.append(urllib.parse.urljoin(DOWNLOAD_PAGE, href))
+        label = " ".join("".join(self._anchor_text).split()).casefold()
+        if label == "download mods zip":
+            href = self._anchor_href
+            self.urls.append(urllib.parse.urljoin(DOWNLOAD_PAGE, href) if href else None)
+        self._anchor_href = None
+        self._anchor_text = None
 
 
 def parse_official_download_page(html: str) -> Release:
-    p = DownloadLinks()
+    p = DownloadModsZipLinks()
     p.feed(html)
-    possible = []
-    for url in p.urls:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.hostname != "cdn.wibsverse.com" or "/modpacks/ds/manual/" not in parsed.path:
-            continue
-        match = ZIP_VERSION_RE.search(PurePosixPath(parsed.path).name)
-        if match:
-            possible.append(Release(match.group(1), url))
-    if not possible:
-        raise LauncherError("Could not find a versioned manual ZIP on wibsverse.com/download")
-    # If multiple are present, prefer the numerically newest version.
-    release = max(possible, key=lambda r: tuple(int(x) for x in r.version.split(".")))
+    if not p.urls or not p.urls[0]:
+        raise LauncherError('Could not find a "Download Mods ZIP" link on wibsverse.com/download')
+    url = p.urls[0]
+    parsed = urllib.parse.urlparse(url)
+    if parsed.hostname != "cdn.wibsverse.com" or "/modpacks/ds/manual/" not in parsed.path:
+        raise LauncherError('The "Download Mods ZIP" link is not an official manual modpack ZIP')
+    match = ZIP_VERSION_RE.fullmatch(PurePosixPath(parsed.path).name)
+    if not match:
+        raise LauncherError('The "Download Mods ZIP" link does not have a supported modpack ZIP filename')
+    release = Release(match.group(1), url)
     release.validate()
     return release
 

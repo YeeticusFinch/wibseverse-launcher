@@ -75,6 +75,34 @@ class LauncherCoreTests(unittest.TestCase):
         self.assertEqual(release.version, "2.3.0")
         self.assertEqual(release.url, URL)
 
+    def test_official_download_parser_uses_first_download_button(self):
+        first_url = (
+            "https://cdn.wibsverse.com/modpacks/ds/manual/20261118-2.3.6/"
+            "WibsDemonSlayer-Manuel-2.3.6.zip"
+        )
+        second_url = "https://cdn.wibsverse.com/modpacks/ds/manual/20261119-2.3.7/WibsDemonSlayer-2.3.7.zip"
+        html = f'''<article class="download-guide__card">
+            <a href="https://cdn.wibsverse.com/other.zip">Other ZIP</a>
+            <a href="{first_url}" class="button button--primary">
+                <span>Download</span> Mods ZIP
+            </a>
+            <a href="{second_url}">Download Mods ZIP</a>
+        </article>'''
+
+        release = core.parse_official_download_page(html)
+
+        self.assertEqual(release.version, "2.3.6")
+        self.assertEqual(release.url, first_url)
+
+    def test_official_download_parser_accepts_legacy_manual_suffix(self):
+        legacy_url = (
+            "https://cdn.wibsverse.com/modpacks/ds/manual/20261029-2.3.0/"
+            "WibsDemonSlayer-2.3.0-Manual.zip"
+        )
+        release = core.parse_official_download_page(f'<a href="{legacy_url}">Download Mods ZIP</a>')
+        self.assertEqual(release.version, "2.3.0")
+        self.assertEqual(release.url, legacy_url)
+
     def test_url_validation(self):
         with self.assertRaises(core.LauncherError):
             core.Release("2.3.0", "http://cdn.wibsverse.com/p.zip").validate()

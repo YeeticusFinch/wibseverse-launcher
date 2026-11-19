@@ -1069,6 +1069,7 @@ class Launcher(QWidget):
         self.wibsverse_task: WibsVerseCredentialWorker | None = None
         self.launch_task: LaunchWorker | None = None
         self.game_process: subprocess.Popen | None = None
+        self.game_process_timer: QTimer | None = None
         self._console_file_identity: tuple[int, int] | None = None
         self._console_offset = 0
         self._console_initialized = False
@@ -1106,6 +1107,9 @@ class Launcher(QWidget):
         self.console_timer = QTimer(self)
         self.console_timer.setInterval(500)
         self.console_timer.timeout.connect(self._poll_console_log)
+        self.game_process_timer = QTimer(self)
+        self.game_process_timer.setInterval(1000)
+        self.game_process_timer.timeout.connect(self._poll_game_process)
         self.link_watch_timer = QTimer(self)
         self.link_watch_timer.setInterval(500)
         self.link_watch_timer.timeout.connect(self._poll_link_status)
@@ -1182,7 +1186,7 @@ class Launcher(QWidget):
           QPushButton#play { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #F258A1,stop:1 #C92371);
               border:1px solid #FF93C4; font-size:18pt; font-weight:800; letter-spacing:2px; border-radius:8px; padding:12px; }
           QPushButton#play:hover:enabled { background:#F258A1; }
-          QPushButton#play:disabled { background:#653451; color:#B5A9B1; }
+          QPushButton#play:disabled { background:#57545B; border-color:#77727A; color:#D0CDD2; }
           QPushButton#primary { background:#BA277E; font-weight:650; }
           QToolButton#account { font-size:9pt; font-weight:600; padding:6px 10px;
               background:#2B1927; border:1px solid #6C3C54; border-radius:8px; }
@@ -1398,6 +1402,8 @@ class Launcher(QWidget):
         self.play_button.setObjectName("play")
         self.play_button.setIcon(QIcon(str(ASSET_DIR / "play.svg")))
         self.play_button.setIconSize(QPixmap(21, 21).size())
+        self._play_button_default_text = " PLAY"
+        self._play_button_default_icon = QIcon(str(ASSET_DIR / "play.svg"))
         self.play_button.setFixedSize(290, 64)
         self.play_button.clicked.connect(self.play)
         action_column.addWidget(self.play_button)
@@ -1610,8 +1616,10 @@ class Launcher(QWidget):
         self.game_header.setText(games["title"])
         self.game_description.setText(games["description"])
         self._background_pixmap = QPixmap(str(ASSET_DIR / games["background"]))
-        self.play_button.setText(games["button"])
-        self.play_button.setIcon(QIcon(str(ASSET_DIR / "play.svg")) if games["available"] else QIcon())
+        self._play_button_default_text = games["button"]
+        self._play_button_default_icon = QIcon(str(ASSET_DIR / "play.svg")) if games["available"] else QIcon()
+        self.play_button.setText(self._play_button_default_text)
+        self.play_button.setIcon(self._play_button_default_icon)
         self.play_button.setEnabled(games["available"])
         self.status.setText("Checking for updates..." if games["available"] else "Modpack coming soon")
         self._update_account_cta()
@@ -2269,11 +2277,26 @@ class Launcher(QWidget):
         installed = bool(read_installed(self.root).get("version"))
         active = busy or self.login_task is not None or self.offline_task is not None \
             or self.remove_account_task is not None or self.wibsverse_task is not None or self.launch_task is not None
+        game_running = self.game_process is not None and self.game_process.poll() is None
+        if game_running:
+            self.play_button.setText("Running...")
+            self.play_button.setIcon(QIcon())
+        else:
+            self.play_button.setText(self._play_button_default_text)
+            self.play_button.setIcon(self._play_button_default_icon)
         self.play_button.setEnabled(
-            self._selected_game == "demon_slayer" and not active and installed and self._has_accounts
+            self._selected_game == "demon_slayer" and not active and not game_running and installed and self._has_accounts
         )
         self.add_account_button.setEnabled(not active)
         self.settings_button.setEnabled(not active)
+
+    def _poll_game_process(self):
+        if self.game_process is None or self.game_process.poll() is None:
+            return
+        self.game_process = None
+        if self.game_process_timer is not None:
+            self.game_process_timer.stop()
+        self._set_busy(False)
 
     def update_installed_label(self):
         version = read_installed(self.root).get("version", "Not installed")
@@ -2529,7 +2552,10 @@ class Launcher(QWidget):
             self.game_icon_task = GameIconWorker(game_process.pid, icon_file)
             self.game_icon_task.finished.connect(self._game_icon_finished)
             self.game_icon_task.start()
-        self.status.setText("Minecraft is starting through HeadlessMc. First launch may download Forge and libraries.")
+        self._set_busy(False)
+        if self.game_process_timer is not None:
+            self.game_process_timer.start()
+        self.status.setText("Minecraft is starting...")
 
     def _game_icon_finished(self):
         self.game_icon_task = None
