@@ -94,6 +94,67 @@ class LauncherCoreTests(unittest.TestCase):
         self.assertEqual(release.version, "2.3.6")
         self.assertEqual(release.url, first_url)
 
+    def test_official_download_parser_reads_manual_choice_download_button(self):
+        url = (
+            "https://cdn.wibsverse.com/modpacks/ds/manual/20261118-2.3.6/"
+            "WibsDemonSlayer-Manuel-2.3.6.zip"
+        )
+        html = f'''<a class="portal-button" data-choice-download="" href="{url}" target="_blank">
+            <span data-choice-download-label="">Download Mods ZIP</span>
+        </a>'''
+
+        release = core.parse_official_download_page(html)
+
+        self.assertEqual(release.version, "2.3.6")
+        self.assertEqual(release.url, url)
+
+    def test_fetch_latest_release_tries_manual_page_before_legacy_page(self):
+        url = (
+            "https://cdn.wibsverse.com/modpacks/ds/manual/20261118-2.3.6/"
+            "WibsDemonSlayer-Manuel-2.3.6.zip"
+        )
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                self.close()
+
+        request_urls = []
+
+        def open_url(request, timeout):
+            request_urls.append(request.full_url)
+            return Response(f'<a data-choice-download href="{url}">Download Mods ZIP</a>'.encode())
+
+        with patch.object(core.urllib.request, "urlopen", side_effect=open_url):
+            release = core.fetch_latest_release()
+
+        self.assertEqual(request_urls, [core.MANUAL_DOWNLOAD_PAGE])
+        self.assertEqual(release.url, url)
+
+    def test_fetch_latest_release_falls_back_to_legacy_page(self):
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                self.close()
+
+        request_urls = []
+
+        def open_url(request, timeout):
+            request_urls.append(request.full_url)
+            if len(request_urls) == 1:
+                raise OSError("manual page unavailable")
+            return Response(f'<a href="{URL}">Download Mods ZIP</a>'.encode())
+
+        with patch.object(core.urllib.request, "urlopen", side_effect=open_url):
+            release = core.fetch_latest_release()
+
+        self.assertEqual(request_urls, [core.MANUAL_DOWNLOAD_PAGE, core.DOWNLOAD_PAGE])
+        self.assertEqual(release.url, URL)
+
     def test_official_download_parser_accepts_legacy_manual_suffix(self):
         legacy_url = (
             "https://cdn.wibsverse.com/modpacks/ds/manual/20261029-2.3.0/"

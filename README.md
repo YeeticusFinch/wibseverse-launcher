@@ -119,7 +119,7 @@ The current launcher version is defined in one place:
 
 ```python
 # core.py
-LAUNCHER_VERSION = "0.3"
+LAUNCHER_VERSION = "0.6"
 ```
 
 When releasing a new launcher version:

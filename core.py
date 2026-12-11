@@ -23,7 +23,8 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 DOWNLOAD_PAGE = "https://wibsverse.com/download"
-LAUNCHER_VERSION = "0.5"
+MANUAL_DOWNLOAD_PAGE = "https://wibsverse.com/download?method=manual"
+LAUNCHER_VERSION = "0.6"
 LAUNCHER_RELEASES_API = "https://api.github.com/repos/YeeticusFinch/wibseverse-launcher/releases"
 SERVER = "play.wibsverse.com"
 MINECRAFT_VERSION = "1.20.1"
@@ -249,14 +250,17 @@ def download_launcher_asset(release: LauncherRelease) -> Path:
 class DownloadModsZipLinks(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.urls: list[str | None] = []
+        self.urls: list[tuple[bool, str | None]] = []
         self._anchor_href: str | None = None
         self._anchor_text: list[str] | None = None
+        self._anchor_is_choice_download = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a" and self._anchor_text is None:
-            self._anchor_href = dict(attrs).get("href")
+            attributes = dict(attrs)
+            self._anchor_href = attributes.get("href")
             self._anchor_text = []
+            self._anchor_is_choice_download = "data-choice-download" in attributes
 
     def handle_data(self, data: str) -> None:
         if self._anchor_text is not None:
@@ -266,19 +270,22 @@ class DownloadModsZipLinks(HTMLParser):
         if tag != "a" or self._anchor_text is None:
             return
         label = " ".join("".join(self._anchor_text).split()).casefold()
-        if label == "download mods zip":
+        if self._anchor_is_choice_download or label == "download mods zip":
             href = self._anchor_href
-            self.urls.append(urllib.parse.urljoin(DOWNLOAD_PAGE, href) if href else None)
+            self.urls.append((self._anchor_is_choice_download,
+                              urllib.parse.urljoin(DOWNLOAD_PAGE, href) if href else None))
         self._anchor_href = None
         self._anchor_text = None
+        self._anchor_is_choice_download = False
 
 
 def parse_official_download_page(html: str) -> Release:
     p = DownloadModsZipLinks()
     p.feed(html)
-    if not p.urls or not p.urls[0]:
+    urls = [url for _is_choice_download, url in sorted(p.urls, key=lambda item: not item[0])]
+    if not urls or not urls[0]:
         raise LauncherError('Could not find a "Download Mods ZIP" link on wibsverse.com/download')
-    url = p.urls[0]
+    url = urls[0]
     parsed = urllib.parse.urlparse(url)
     if parsed.hostname != "cdn.wibsverse.com" or "/modpacks/ds/manual/" not in parsed.path:
         raise LauncherError('The "Download Mods ZIP" link is not an official manual modpack ZIP')
@@ -291,15 +298,23 @@ def parse_official_download_page(html: str) -> Release:
 
 
 def fetch_latest_release(timeout: int = 18) -> Release:
-    request = urllib.request.Request(
-        DOWNLOAD_PAGE, headers={"User-Agent": f"WibsverseLauncher/{LAUNCHER_VERSION} (+modpack-update-check)", "Accept": "text/html"}
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        body = response.read(2 * 1024 * 1024 + 1)
-        if len(body) > 2 * 1024 * 1024:
-            raise LauncherError("Wibsverse download page is unexpectedly large")
-        html = body.decode("utf-8", errors="replace")
-    return parse_official_download_page(html)
+    last_error: Exception | None = None
+    for page_url in (MANUAL_DOWNLOAD_PAGE, DOWNLOAD_PAGE):
+        request = urllib.request.Request(
+            page_url,
+            headers={"User-Agent": f"WibsverseLauncher/{LAUNCHER_VERSION} (+modpack-update-check)", "Accept": "text/html"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                body = response.read(2 * 1024 * 1024 + 1)
+            if len(body) > 2 * 1024 * 1024:
+                raise LauncherError("Wibsverse download page is unexpectedly large")
+            return parse_official_download_page(body.decode("utf-8", errors="replace"))
+        except (OSError, urllib.error.URLError, LauncherError) as error:
+            last_error = error
+    if isinstance(last_error, LauncherError):
+        raise last_error
+    raise LauncherError(f"Could not fetch the Wibsverse download page: {last_error}") from last_error
 
 
 def app_dir() -> Path:
